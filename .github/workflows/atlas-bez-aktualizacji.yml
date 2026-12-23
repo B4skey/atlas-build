@@ -1,0 +1,56 @@
+# Buduje AtlasManager.exe 0.6.2, który pomija etap aktualizacji Windows i Microsoft Store.
+name: Atlas bez aktualizacji
+
+on:
+  push:
+    paths:
+      - '.github/workflows/atlas-bez-aktualizacji.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - name: Pobierz kod Atlas 0.6.2
+        uses: actions/checkout@v4
+        with:
+          repository: Atlas-OS/Atlas
+          ref: '0.6.2'
+          persist-credentials: false
+
+      - name: Wytnij etap aktualizacji
+        shell: pwsh
+        run: |
+          $path = 'package/Executables/AtlasModules/Scripts/Preparation/Update-Windows.ps1'
+          $text = Get-Content -LiteralPath $path -Raw
+          $anchor = [regex]"(throw 'Administrator access is required\.' \}\r?\n)(    Assert-PreparationUser\r?\n)"
+          if ($anchor.Matches($text).Count -ne 1) { throw 'Nie znaleziono miejsca do zmiany.' }
+          $skip = @'
+              # ZMIANA: nie sprawdzaj i nie instaluj aktualizacji.
+              if (-not ($WindowsTarget -or $CommitFeatureUpdate -or $RestoreWindowsUpdate)) {
+                  Write-PreparationState complete verify
+                  exit 0
+              }
+
+          '@
+          $text = $anchor.Replace($text, { param($m) $m.Groups[1].Value + $skip + "`n" + $m.Groups[2].Value }, 1)
+          [IO.File]::WriteAllText((Resolve-Path $path), $text, (New-Object Text.UTF8Encoding($false)))
+          git diff
+
+      - name: Zbuduj pakiet Atlas
+        shell: pwsh
+        run: ./tools/build/Build-Package.ps1 -ReplaceExisting -NoExplorer
+
+      - name: Zbuduj Atlas Manager z tym pakietem
+        shell: pwsh
+        run: ./app/tools/Build-Release.ps1 -RcId 0.6.2-rc.1 -EmbedPackage 'package/Atlas Test.atlaspkg'
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AtlasManager-bez-aktualizacji
+          path: app/target/x86_64-pc-windows-msvc/release/AtlasManager.exe
+          if-no-files-found: error
