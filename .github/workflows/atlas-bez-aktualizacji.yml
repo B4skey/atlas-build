@@ -41,6 +41,19 @@ jobs:
           [IO.File]::WriteAllText((Resolve-Path $path), $text, (New-Object Text.UTF8Encoding($false)))
           git diff
 
+      - name: Nie przerywaj przez uszkodzone wpisy czterech aplikacji
+        shell: pwsh
+        run: |
+          $path = 'package/Executables/AtlasModules/Scripts/Modules/Atlas.Appx/Domain/Removal.ps1'
+          $text = Get-Content -LiteralPath $path -Raw
+          foreach ($name in 'Clipchamp.Clipchamp*', 'Microsoft.BingWeather*', 'Microsoft.PowerAutomateDesktop*', 'Microsoft.WindowsSoundRecorder*') {
+              $anchor = [regex]("(Name = '" + [regex]::Escape($name) + "';[^\r\n]*?IgnoreErrors = \`$false) \}")
+              if ($anchor.Matches($text).Count -ne 1) { throw "Nie znaleziono wpisu $name." }
+              $text = $anchor.Replace($text, '$1; AllowMissingProvisioningFiles = $$true }', 1)
+          }
+          [IO.File]::WriteAllText((Resolve-Path $path), $text, (New-Object Text.UTF8Encoding($false)))
+          git diff --stat
+
       - name: Zbuduj pakiet Atlas
         shell: pwsh
         run: ./tools/build/Build-Package.ps1 -ReplaceExisting -NoExplorer
